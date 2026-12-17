@@ -1,29 +1,56 @@
 """Persistent multi-document vector store with hybrid retrieval and reranking."""
+
 from __future__ import annotations
+
 import hashlib
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
-from report_utils import chunk_text, normalize_text
+from uuid import uuid4
+
 from document_pipeline import chunk_page_records
+from report_utils import normalize_text, retrieve_chunks
 
 
 class DocumentStore:
     """SQLite-backed document store with local embeddings and cross-encoder reranking."""
-    def __init__(self, db_path="data/report_explainer.db", embedding_model=None, reranker=None):
+
+    def __init__(
+        self, db_path="data/report_explainer.db", embedding_model=None, reranker=None
+    ):
         self.db_path = str(db_path)
-        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.memory = self.db_path == ":memory:"
+        if self.memory:
+            self.db_path = f"file:{uuid4().hex}?mode=memory&cache=shared"
+            self.anchor = sqlite3.connect(
+                self.db_path, uri=True, check_same_thread=False
+            )
+        else:
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.semantic = (
+            embedding_model is not None
+            or os.getenv("SEMANTIC_SEARCH", "").lower() == "true"
+        )
+        self.model_name = (
+            os.getenv("EMBEDDING_MODEL") or "sentence-transformers/all-MiniLM-L6-v2"
+        )
         self._embedding_model = embedding_model
         self._reranker = reranker
         self._initialize()
 
+    @contextmanager
     def _connect(self):
-        connection = sqlite3.connect(self.db_path)
+        connection = sqlite3.connect(self.db_path, uri=self.memory)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            connection.execute("PRAGMA foreign_keys = ON")
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _initialize(self):
         with self._connect() as db:
@@ -35,21 +62,34 @@ class DocumentStore:
                 id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
                 chunk_index INTEGER NOT NULL, text TEXT NOT NULL, embedding_json TEXT NOT NULL,
                 page_start INTEGER, page_end INTEGER, extraction TEXT NOT NULL DEFAULT 'text')""")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(chunks)").fetchall()}
-            for name, declaration in (("page_start", "INTEGER"), ("page_end", "INTEGER"),
-                                      ("extraction", "TEXT NOT NULL DEFAULT 'text'")):
+            if "model" not in {
+                r["name"] for r in db.execute("PRAGMA table_info(documents)")
+            }:
+                db.execute("ALTER TABLE documents ADD COLUMN model TEXT")
+            columns = {
+                row["name"]
+                for row in db.execute("PRAGMA table_info(chunks)").fetchall()
+            }
+            for name, declaration in (
+                ("page_start", "INTEGER"),
+                ("page_end", "INTEGER"),
+                ("extraction", "TEXT NOT NULL DEFAULT 'text'"),
+            ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE chunks ADD COLUMN {name} {declaration}")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id)")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id)"
+            )
 
     def _embedder(self):
         if self._embedding_model is None:
             try:
                 from sentence_transformers import SentenceTransformer
             except ImportError as exc:
-                raise RuntimeError("Semantic search requires sentence-transformers; install requirements-ml.txt.") from exc
-            name = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-            self._embedding_model = SentenceTransformer(name)
+                raise RuntimeError(
+                    "Semantic search requires sentence-transformers; install requirements-ml.txt."
+                ) from exc
+            self._embedding_model = SentenceTransformer(self.model_name)
         return self._embedding_model
 
     def _cross_encoder(self):
@@ -57,56 +97,112 @@ class DocumentStore:
             try:
                 from sentence_transformers import CrossEncoder
             except ImportError as exc:
-                raise RuntimeError("Reranking requires sentence-transformers; install requirements-ml.txt.") from exc
+                raise RuntimeError(
+                    "Reranking requires sentence-transformers; install requirements-ml.txt."
+                ) from exc
             name = os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
             self._reranker = CrossEncoder(name)
         return self._reranker
 
     @staticmethod
     def _vector(value):
-        return [float(x) for x in (value.tolist() if hasattr(value, "tolist") else value)]
+        return [
+            float(x) for x in (value.tolist() if hasattr(value, "tolist") else value)
+        ]
 
     def ingest(self, file_name, text, pages=None, batch_size=32):
         if batch_size < 1:
-            raise ValueError('batch_size must be at least 1.')
+            raise ValueError("batch_size must be at least 1.")
         normalized = normalize_text(text)
         if not normalized:
             raise ValueError("The document contains no extractable text.")
-        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        identity = (
+            "pdf\\0" + json.dumps([(p["page"], p["text"]) for p in pages])
+            if pages
+            else normalized
+        )
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         with self._connect() as db:
-            old = db.execute("SELECT id, file_name FROM documents WHERE sha256=?", (digest,)).fetchone()
+            old = db.execute(
+                "SELECT id, file_name FROM documents WHERE sha256=?", (digest,)
+            ).fetchone()
             if old:
-                return {"id": old["id"], "file_name": old["file_name"], "duplicate": True, "chunks": 0}
-        pieces = chunk_page_records(pages, max_words=220, overlap=40) if pages else chunk_text(normalized, max_words=220, overlap=40)
+                return {
+                    "id": old["id"],
+                    "file_name": old["file_name"],
+                    "duplicate": True,
+                    "chunks": 0,
+                }
+        pieces = chunk_page_records(pages or [{"page": None, "text": normalized}])
         if not pieces:
             raise ValueError("The document produced no searchable chunks.")
         vectors = []
-        for start in range(0, len(pieces), batch_size):
-            batch = pieces[start:start + batch_size]
-            encoded = self._embedder().encode([p["text"] for p in batch], normalize_embeddings=True)
-            vectors.extend(encoded)
+        if self.semantic:
+            try:
+                for start in range(0, len(pieces), batch_size):
+                    batch = pieces[start : start + batch_size]
+                    vectors.extend(
+                        self._embedder().encode(
+                            [p["text"] for p in batch], normalize_embeddings=True
+                        )
+                    )
+            except (ImportError, RuntimeError, OSError, ValueError):
+                vectors = []
+        model = self.model_name if vectors and len(vectors) == len(pieces) else None
+        if not model:
+            vectors = [[] for _ in pieces]
         doc_id = digest[:16]
         with self._connect() as db:
-            db.execute(
-                "INSERT INTO documents (id,file_name,sha256,text,uploaded_at) VALUES (?,?,?,?,?)",
-                (doc_id, file_name, digest, normalized, datetime.now(UTC).isoformat()))
+            cursor = db.execute(
+                "INSERT INTO documents (id,file_name,sha256,text,uploaded_at,model) VALUES (?,?,?,?,?,?) ON CONFLICT(sha256) DO NOTHING",
+                (
+                    doc_id,
+                    file_name,
+                    digest,
+                    normalized,
+                    datetime.now(UTC).isoformat(),
+                    model,
+                ),
+            )
+            if not cursor.rowcount:
+                old = db.execute(
+                    "SELECT id,file_name FROM documents WHERE sha256=?", (digest,)
+                ).fetchone()
+                return {**dict(old), "duplicate": True, "chunks": 0}
             for index, (piece, vector) in enumerate(zip(pieces, vectors)):
                 db.execute(
                     "INSERT INTO chunks (id,document_id,chunk_index,text,embedding_json,page_start,page_end,extraction) VALUES (?,?,?,?,?,?,?,?)",
-                    (f"{doc_id}:S{index+1}", doc_id, index, piece["text"], json.dumps(self._vector(vector)),
-                     piece.get("page_start"), piece.get("page_end"), piece.get("extraction", "text")))
-        return {"id": doc_id, "file_name": file_name, "duplicate": False, "chunks": len(pieces)}
+                    (
+                        f"{doc_id}:S{index + 1}",
+                        doc_id,
+                        index,
+                        piece["text"],
+                        json.dumps(self._vector(vector)),
+                        piece.get("page_start"),
+                        piece.get("page_end"),
+                        piece.get("extraction", "text"),
+                    ),
+                )
+        return {
+            "id": doc_id,
+            "file_name": file_name,
+            "duplicate": False,
+            "chunks": len(pieces),
+        }
 
     def list_documents(self):
         with self._connect() as db:
-            rows = db.execute("""SELECT d.id,d.file_name,d.uploaded_at,length(d.text) AS characters,
+            rows = db.execute("""SELECT d.id,d.file_name,d.model,d.uploaded_at,length(d.text) AS characters,
                 (SELECT COUNT(*) FROM chunks c WHERE c.document_id=d.id) AS chunks,d.analysis_json
                 FROM documents d ORDER BY d.uploaded_at DESC""").fetchall()
         return [dict(row) for row in rows]
 
     def get_document(self, doc_id):
         with self._connect() as db:
-            row = db.execute("SELECT id,file_name,text,uploaded_at,analysis_json FROM documents WHERE id=?", (doc_id,)).fetchone()
+            row = db.execute(
+                "SELECT id,file_name,text,uploaded_at,analysis_json FROM documents WHERE id=?",
+                (doc_id,),
+            ).fetchone()
         return dict(row) if row else None
 
     def delete_document(self, doc_id):
@@ -117,58 +213,86 @@ class DocumentStore:
 
     def save_analysis(self, doc_id, analysis):
         with self._connect() as db:
-            db.execute("UPDATE documents SET analysis_json=? WHERE id=?", (json.dumps(analysis, ensure_ascii=False), doc_id))
+            db.execute(
+                "UPDATE documents SET analysis_json=? WHERE id=?",
+                (json.dumps(analysis, ensure_ascii=False), doc_id),
+            )
+
+    def passages(self, document_ids=None, *, embeddings=False):
+        if document_ids is not None and not document_ids:
+            return []
+        where = (
+            ""
+            if document_ids is None
+            else " WHERE c.document_id IN (" + ",".join("?" for _ in document_ids) + ")"
+        )
+        extra = ",c.embedding_json,d.model" if embeddings else ""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT c.id,c.document_id,c.text,c.page_start,c.page_end,c.extraction,d.file_name"
+                + extra
+                + " FROM chunks c JOIN documents d ON d.id=c.document_id"
+                + where
+                + " ORDER BY c.document_id,c.chunk_index",
+                document_ids or [],
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def search(self, query, top_k=6, document_ids=None, rerank=True):
         if not query.strip() or top_k < 1:
             return []
-        params = []
-        where = ""
-        if document_ids is not None:
-            if not document_ids:
-                return []
-            where = " WHERE c.document_id IN (" + ",".join("?" for _ in document_ids) + ")"
-            params.extend(document_ids)
-        with self._connect() as db:
-            rows = db.execute(
-                "SELECT c.id,c.document_id,c.chunk_index,c.text,c.embedding_json,c.page_start,c.page_end,c.extraction,d.file_name "
-                "FROM chunks c JOIN documents d ON d.id=c.document_id" + where, params).fetchall()
+        rows = self.passages(document_ids, embeddings=True)
+        return self.rank(rows, query, top_k, rerank)
+
+    def rank(self, rows, query, top_k, rerank=False):
+        import math
+
         if not rows:
             return []
-        import math
-        query_vector = self._vector(self._embedder().encode([query], normalize_embeddings=True)[0])
-        qnorm = math.sqrt(sum(x*x for x in query_vector)) or 1.0
-        qterms = set(query.lower().split())
-        token_sets = [set(row["text"].lower().split()) for row in rows]
-        df = {term: sum(term in tokens for tokens in token_sets) for term in qterms}
-        vectors, lexical = {}, {}
-        for row, tokens in zip(rows, token_sets):
-            vector = json.loads(row["embedding_json"])
-            denom = qnorm * (math.sqrt(sum(x*x for x in vector)) or 1.0)
-            vectors[row["id"]] = sum(a*b for a,b in zip(query_vector, vector)) / denom
-            score = 0.0
-            words = row["text"].lower().split()
-            for term in qterms & tokens:
-                freq = words.count(term)
-                score += math.log(1 + (len(rows)-df[term]+0.5)/(df[term]+0.5)) * freq/(freq+1.2)
-            lexical[row["id"]] = score
+        lexical = retrieve_chunks(query, rows, len(rows))
+        vectors = {}
+        if self.semantic and any(r.get("model") == self.model_name for r in rows):
+            try:
+                q = self._vector(
+                    self._embedder().encode([query], normalize_embeddings=True)[0]
+                )
+                for row in rows:
+                    if row.get("model") != self.model_name:
+                        continue
+                    vector = json.loads(row["embedding_json"])
+                    if len(q) != len(vector):
+                        continue
+                    score = sum(a * b for a, b in zip(q, vector)) / (
+                        math.hypot(*q) * math.hypot(*vector) or 1
+                    )
+                    if score >= 0.25:
+                        vectors[row["id"]] = score
+            except (ImportError, RuntimeError, OSError, ValueError):
+                vectors = {}
         fused = {}
-        for ranking in (sorted(vectors, key=vectors.get, reverse=True), sorted(lexical, key=lexical.get, reverse=True)):
-            for rank, chunk_id in enumerate(ranking, 1):
-                fused[chunk_id] = fused.get(chunk_id, 0.0) + 1/(60+rank)
+        for ranking in (
+            [r["id"] for r in lexical],
+            sorted(vectors, key=vectors.get, reverse=True),
+        ):
+            for rank, cid in enumerate(ranking, 1):
+                fused[cid] = fused.get(cid, 0.0) + 1 / (60 + rank)
         by_id = {row["id"]: row for row in rows}
-        candidate_ids = sorted(fused, key=fused.get, reverse=True)[:max(top_k*4, 12)]
-        results = [{"id": cid, "document_id": by_id[cid]["document_id"],
-                    "file_name": by_id[cid]["file_name"], "text": by_id[cid]["text"],
-                    "page_start": by_id[cid]["page_start"], "page_end": by_id[cid]["page_end"],
-                    "extraction": by_id[cid]["extraction"],
-                    "vector_score": vectors[cid], "hybrid_score": fused[cid]} for cid in candidate_ids]
+        results = []
+        for cid in sorted(fused, key=fused.get, reverse=True)[: max(top_k * 4, 12)]:
+            item = dict(by_id[cid])
+            item.pop("embedding_json", None)
+            item.pop("model", None)
+            results.append(
+                dict(item, vector_score=vectors.get(cid, 0), hybrid_score=fused[cid])
+            )
         if rerank and results:
             try:
-                scores = self._cross_encoder().predict([(query, item["text"]) for item in results])
-                for item, score in zip(results, scores):
+                scores = self._cross_encoder().predict(
+                    [(query, item["text"]) for item in results]
+                )
+                for item, score in zip(results, scores, strict=True):
                     item["rerank_score"] = float(score)
                 results.sort(key=lambda item: item["rerank_score"], reverse=True)
-            except (ImportError, RuntimeError):
+            except (ImportError, RuntimeError, OSError, ValueError):
                 pass
         return results[:top_k]
