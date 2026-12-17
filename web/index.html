@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Report Explainer</title>
+    <link rel="icon" href="/web/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/web/style.css" />
+    <script type="module" src="/web/main.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#view">Skip to report</a>
+    <aside id="rail" aria-label="Report library">
+      <div class="brand">
+        <img src="/web/mark.svg" width="35" height="35" alt="" />Report
+        Explainer<button
+          data-do="menu"
+          class="icon mobile"
+          aria-label="Close sidebar"
+          data-icon="close"
+        ></button>
+      </div>
+      <button class="primary" data-do="add" data-icon="plus">Add report</button>
+      <nav aria-label="Workspace" id="nav"></nav>
+      <div class="library">
+        <div class="label">
+          Library
+          <button
+            class="icon"
+            data-do="filter"
+            aria-label="Find a report"
+            data-icon="search"
+          ></button>
+        </div>
+        <input
+          id="filter"
+          type="search"
+          placeholder="Find a report"
+          aria-label="Filter library"
+          hidden
+        />
+        <div id="docs"></div>
+      </div>
+      <div class="foot">
+        <button data-do="settings" data-icon="settings">Model settings</button>
+        <button data-do="help" data-icon="help">How it works</button>
+      </div>
+    </aside>
+    <button id="shade" data-do="menu" aria-label="Close menu" hidden></button>
+    <main>
+      <header>
+        <button
+          class="icon mobile"
+          data-do="menu"
+          data-icon="menu"
+          aria-label="Open menu"
+        ></button>
+        <div class="crumb">
+          <span>Workspace</span><span data-icon="right"></span
+          ><strong id="location">Overview</strong>
+        </div>
+        <button id="mode" data-do="settings"></button>
+        <button
+          class="icon"
+          data-do="theme"
+          aria-label="Switch color theme"
+          data-icon="moon"
+        ></button>
+        <button class="secondary" data-do="export" data-icon="download">
+          Export
+        </button>
+      </header>
+      <div id="view" tabindex="-1" aria-busy="true">
+        <p>Opening your library…</p>
+      </div>
+      <nav id="mobileNav" aria-label="Mobile workspace"></nav>
+    </main>
+    <dialog id="dialog" aria-labelledby="dialogTitle">
+      <div class="dialogtop">
+        <h2 id="dialogTitle"></h2>
+        <button
+          class="icon"
+          data-do="close"
+          aria-label="Close"
+          data-icon="close"
+        ></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </body>
+</html>
