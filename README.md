@@ -1,260 +1,120 @@
 # Report Explainer
 
-**Turn lengthy reports into answers you can inspect.**
+[![Tests](https://github.com/Xatreus/report-explainer/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Xatreus/report-explainer/actions/workflows/tests.yml) · [Quick start](#quick-start) · [Try the examples](#try-the-examples) · [Optional AI](#optional-ai) · [Privacy](#privacy-and-limits) · [MIT license](LICENSE)
 
-Report Explainer is a local-first document intelligence workspace. Upload PDF and TXT reports, search across them, compare findings, explore extracted metrics and risks, and ask an AI analyst to explain what the documents actually say.
+**Read a report, check a claim and see what changed.** Open a PDF, upload a text file or paste a section. Report Explainer selects key passages, identifies figures and links each result back to the text. Compare two periods, search across reports and export your findings.
 
-Built as a runnable portfolio project with a simple Streamlit interface and an optional AI provider. You can try the application without an API key; AI-generated explanations, comparisons and agent runs become available when you configure a provider and enter a model name supported by that provider in the sidebar.
+The core reader works locally without an account, an API key or a model download. Optional AI explanations use only the providers you enable.
 
-<p align="center">
-  <strong>PDF/TXT ingestion · Hybrid RAG · Page-aware evidence · Multi-report analysis · AI agent</strong>
-</p>
+![Report Explainer showing the fictional Northstar Q2 report with clickable revenue, expense, conversion and delivery figures, and source tags on the brief](docs/overview.png)
 
-## What you can do
-
-| Capability | What it does |
-|---|---|
-| Explain a report | Upload a report or paste text; get a plain-language outline or AI explanation |
-| Search your library | Find relevant passages across multiple reports using semantic + lexical retrieval |
-| Evidence-grounded Q&A | Ask questions and inspect the passages and source IDs behind answers |
-| Page-aware citations | Preserve PDF page numbers and show them alongside retrieved passages |
-| Compare reports | Extract metrics, entities and risks, then compare two documents |
-| Intelligence dashboard | Explore extracted financial metrics, entities and risk distributions |
-| Report analyst | Run a bounded read-only agent that searches reports and checks its draft against retrieved evidence |
-| OCR (optional) | Extract text from scanned PDF pages when Tesseract and Poppler are installed |
-
-## Interface
-
-The app is organized around six workspaces:
-
-1. **Workspace & upload** — build and manage your local report library.
-2. **Semantic search & Q&A** — retrieve passages and generate cited answers.
-3. **Compare reports** — inspect differences between two reports.
-4. **Intelligence dashboard** — view extracted metrics, risks and entities.
-5. **Report analyst** — run a bounded tool-using analysis workflow.
-6. **Explain one report** — the original single-report experience, including pasted text.
+[See the comparison view](docs/compare.png) · [See the mobile layout](docs/mobile.png)
 
 ## Quick start
 
-### 1. Requirements
+Use Git and Python 3.11 or newer. The test workflow runs Python 3.12. Run these commands from a terminal.
 
-- Python 3.11 or newer
-- Git
-- Internet access for the first installation and first download of local embedding models
-- An LLM API key and model name are user-selected; any OpenAI-compatible chat-completions provider can be configured
-
-### 2. Clone and create an environment
-
-```bash
+```sh
 git clone https://github.com/Xatreus/report-explainer.git
 cd report-explainer
-
 python -m venv .venv
 ```
 
-Activate it:
+If your system uses `python3`, use `python3 -m venv .venv` for the last command. Choose the commands for your operating system below. No environment activation or JavaScript build is required.
+
+**Windows PowerShell**
 
 ```powershell
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
 ```
 
-```bash
-# macOS / Linux
-source .venv/bin/activate
+**macOS or Linux**
+
+```sh
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python app.py
 ```
 
-### 3. Install dependencies
+Open **[http://127.0.0.1:8501](http://127.0.0.1:8501)** on the same computer. Keep the terminal open. Press **Ctrl+C** to stop the server. To start it again, repeat the `app.py` command.
 
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-ml.txt
-```
+**Upgrading from Streamlit?** Back up your local database, install the current requirements and use the new launch command. The app still reads the SQLite library. Earlier indexes without a model identifier remain searchable by keyword. The reader generates fresh local briefs from the indexed text.
 
-The core requirements install the UI, PDF parsing, charts and tests. The ML requirements install Sentence Transformers for local embeddings and optional reranking. This package may install PyTorch and can take a while. For a CPU-only machine, install the appropriate CPU PyTorch build first if your platform requires it.
+## Try the examples
 
-### 4. Configure the optional AI provider
+Two [fictional Northstar Retail reports](sample_reports/) are ready in the sidebar. On narrow screens, open the menu at the top left.
 
-Copy `.env.example` to `.env` and set:
+1. Open **Northstar Retail · Q2**. Select **Revenue** to read the original sentence and a plain-language definition. Source tags such as **S3** identify a passage within a report. PDF sources also show the page number when available.
+2. Select **Ask this report** and enter *What share of purchases came from the top two suppliers?* Check the passage reporting **39%**. Expand **Search scope and options** to include the Q1 report, which says **42%**.
+3. In **Compare**, put Q1 on the left and Q2 on the right. Revenue moved from **$12.4M to $13.1M**, a **5.65%** increase. The conversion rate rose from **3.8% to 4.0%**, a change of **0.2 percentage points**. Use the arrows to reverse the baseline.
+4. In **Insights**, choose reports, switch metrics or filter risk excerpts for *supplier*. Open **Sources** to search one report's full set of indexed passages.
+5. Use **Export** to download a plain-text copy of the current view's results. Review the file before sharing it.
 
-```dotenv
-OPENAI_API_KEY=your_api_key
-OPENAI_BASE_URL=
-# Optional: prefill the model field in the app sidebar
-OPENAI_MODEL=
-```
+## Read your own report
 
-Set `OPENAI_API_KEY` and optionally `OPENAI_BASE_URL` for your provider. Then enter the exact model identifier supported by that provider in the **Chat model** field in the app sidebar. There is no hard-coded default model: different providers expose different model names and capabilities. `OPENAI_MODEL` may be set in `.env` if you want to prefill that field, but it is optional. Leave the key and model empty to use local heuristic outlines and local retrieval features. No API key is needed to launch the app or index documents. AI explanations, generated answers, report comparisons and the report analyst require a configured chat-completions provider and a model.
+Select **Add report**. Drop PDF or TXT files into the upload area, or choose **Paste text** and give the report a title. Select **Read report**.
 
-### 5. Launch
+| Choice | What happens |
+| --- | --- |
+| Leave saving off | The report stays in server memory until you remove it or stop the app. Closing the browser tab does not stop the server. |
+| Select **Save to my local library** | The extracted text and index are saved in SQLite and available after a restart. |
+| Remove a report | Select the trash icon in the sidebar and confirm removal. This removes the indexed copy. Your original file and exported copies remain. |
 
-```bash
-streamlit run app.py
-```
+The local brief selects sentences and groups likely findings, risks, actions and limitations. Figure detection works best with labeled values such as `Revenue: USD 13.1 million`. Local answers are matching excerpts in the source language. For a rewritten explanation, enable a provider and select **Explain with AI**.
 
-Open the local URL printed by Streamlit (normally http://localhost:8501).
+## Optional AI
 
-### 6. Run tests
+1. Open **Model settings**, check a service and enter your own API key. Cloudflare also needs the 32-character account ID. Keys entered in the form are held for this page session and sent to the local server for requests. Reloading clears the app's in-page settings.
+2. Check only the backups you want to use. Select **Move up** until the providers are in your preferred order. Choose an audience, depth and output language, then select **Apply settings**.
+3. On **Overview**, choose **Explain with AI**, or use **Ask with AI** in **Ask reports**. **Analyst review** can perform additional read-only searches in the selected reports and checks a draft against the resulting passages. It can use multiple model requests.
+4. Select **Use local only** to disable future provider requests.
 
-```bash
-python -m pytest -q
-```
+The presets below offer free usage subject to provider availability, account eligibility and quotas. Check the linked terms before using a paid account or changing a model. The app cannot enforce a billing limit.
 
-## First run walkthrough
+| Provider and terms | Default model | Optional environment variables |
+| --- | --- | --- |
+| [Groq](https://console.groq.com/docs/rate-limits) | `openai/gpt-oss-120b` | `GROQ_API_KEY` |
+| [Google Gemini](https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen) | `gemini-4-hydrogen` | `GEMINI_API_KEY` |
+| [Z.ai](https://docs.z.ai/guides/overview/pricing) | `glm-4.7-flash` | `ZAI_API_KEY` |
+| [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | `@cf/google/gemma-4-26b-a4b-it` | `CLOUDFLARE_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` |
+| [OpenRouter](https://openrouter.ai/openrouter/free) | `openrouter/free` | `OPENROUTER_API_KEY` |
 
-Two fictional sample reports are included in `sample_reports/` so you can explore multi-report search and comparison immediately. Upload `northstar_q1.txt` and `northstar_q2.txt` from that folder in the workspace tab.
+**How fallback works.** The reader tries the first configured selection. A timeout, access error, rate limit, service failure, malformed answer, unknown source ID or unsupported literal number can trigger the next selected provider. Each attempt starts fresh. The total routing budget is 65 seconds. If no usable response arrives, the reader returns local excerpts. A search with no hits makes no external request.
 
-1. Open **Workspace & upload** and add a PDF or TXT report. You can select multiple reports.
-2. Wait for local embeddings to be generated. The first run downloads the embedding model; later runs reuse the cached model.
-3. Open **Semantic search & Q&A**, ask a question, and inspect the retrieved source passages.
-4. If an API key is configured, generate an answer grounded in those passages.
-5. Upload a second report and use **Compare reports** to extract and compare structured findings.
-6. Explore the **Intelligence dashboard** and try the **Report analyst** on a cross-report question.
-7. Use **Explain one report** for a quick explanation of a single PDF, TXT file or pasted text.
+**Keep keys between launches.** Copy [`.env.example`](.env.example) to `.env`, fill in only the desired values and restart. Environment keys still require selection in **Model settings**. Set the matching model variable, such as `GROQ_MODEL`, to change a preset. For **Custom / OpenAI**, set `OPENAI_API_KEY`, `OPENAI_MODEL` and optionally `OPENAI_BASE_URL` in the environment. Use a trusted HTTPS base URL or a loopback HTTP endpoint that supports chat completions. Never commit keys or database files.
 
-## How it works
+## Privacy and limits
 
-```text
-PDF / TXT
-   |
-   v
-Text extraction ---- optional OCR for scanned PDF pages
-   |
-   v
-Page-aware overlapping chunks
-   |
-   v
-Local sentence-transformer embeddings
-   |
-   v
-SQLite document + chunk store
-   |
-   v
-Hybrid retrieval (dense + lexical) -> reciprocal-rank fusion
-   |
-   +--> optional cross-encoder reranking
-   |
-   +--> cited Q&A
-   +--> multi-report structured extraction and comparison
-   +--> dashboard
-   +--> bounded report-analysis agent
-```
+- **Personal use on one computer.** FastAPI listens on `127.0.0.1`. Anyone with access to the running app can read its workspace and use configured credentials. Keep it off public networks. SQLite stores text without encryption at `data/report_explainer.db` by default. Override `REPORT_DB_PATH` before launch.
+- **External processing.** Each selected provider, including a backup, may receive your question, reading preferences and report excerpts. OpenRouter can route to third parties. For sensitive reports, keep local mode enabled. Optional semantic models need a first download.
+- **Evidence coverage.** AI context uses up to 16 passages and 14,000 characters per evidence selection. Long reports are sampled. Source and number checks cannot establish that an interpretation is correct. Verify important claims against the original report.
+- **Comparisons.** The local rules favor English headings and labeled metrics. They skip ambiguous matches and normalize some compatible units. They do not reconcile currencies or reporting periods. An absent risk label does not prove a risk was resolved.
+- **Inputs.** Up to 100 files per batch, 12 MiB per file, 300 pages per PDF and two million normalized characters per report. Use UTF-8 text. Unlock encrypted PDFs before uploading. Tables, scans and unusual layouts can lose information.
 
-### Main stack
+## Troubleshooting
 
-- **Python 3.11+** — application and processing
-- **Streamlit** — interactive web interface
-- **pypdf** — PDF text extraction
-- **Sentence Transformers** — local embeddings and optional reranking
-- **SQLite** — local document, chunk, embedding and analysis storage
-- **Plotly + pandas** — interactive charts and tables
-- **OpenAI Python SDK** — OpenAI-compatible LLM integration
-- **pytest + GitHub Actions** — automated tests
+| Symptom | What to try |
+| --- | --- |
+| The page will not load | Keep the server running and use the exact local address above. If port 8501 is busy, stop the previous instance first. |
+| A scan has missing pages | Paste the relevant section or install OCR below. Check the import notice for pages with no readable text. |
+| A question returns nothing | Use a distinctive term from **Sources**, then check the selected reports. |
+| A comparison has no shared figures | Check whether the reports use the same metric names and unambiguous values. Inspect their passages side by side. |
+| AI falls back to excerpts | Review the attempt statuses. Check key access, model ID, remaining quota and Cloudflare account ID where applicable. |
 
-## Optional capabilities
+## Optional components
 
-The normal portfolio setup uses SQLite and does not require PostgreSQL, Redis, Docker, or an OCR system binary. The following are optional extensions.
+Use the virtual environment's Python executable from Quick start for these commands.
 
-### OCR for scanned PDFs
+- **Semantic retrieval.** Install `requirements-ml.txt` with `python -m pip install -r requirements-ml.txt`, set `SEMANTIC_SEARCH=true` and restart before saving reports. New indexes can combine lexical and vector rankings. Optional reranking downloads a cross-encoder. Keyword search remains available if embeddings cannot load.
+- **Scanned PDFs.** Install `requirements-ocr.txt`, Tesseract OCR with English language data and Poppler on your operating system. The extractor attempts OCR on up to 20 sparse pages per PDF. A missing or failed OCR runtime leaves selectable text available.
+- **Separate backend experiments.** [PostgreSQL and pgvector](postgres_store.py) and the [Redis/RQ worker](ingestion_worker.py) are independent from the personal SQLite reader. They require their own services, the relevant `requirements-prod.txt`, `requirements-worker.txt` and ML dependencies. Configuring `DATABASE_URL` alone does not migrate the reader.
 
-Install:
+## Development and tests
 
-```bash
-python -m pip install -r requirements-ocr.txt
-```
+[app.py](app.py) serves the [browser interface](web/) and API. [document_pipeline.py](document_pipeline.py) preserves page provenance, [document_store.py](document_store.py) indexes passages and [brief.py](brief.py) builds local results. [providers.py](providers.py) handles model routing and [analysis_agent.py](analysis_agent.py) checks cited output.
 
-Also install **Tesseract OCR** and **Poppler** for your operating system. The application attempts OCR on pages with little selectable text. If the optional OCR runtime is unavailable, selectable PDF text extraction remains available. OCR quality depends on scan quality and language packs.
-
-### PostgreSQL + pgvector
-
-Install:
-
-```bash
-python -m pip install -r requirements-prod.txt
-```
-
-Configure `DATABASE_URL` for a PostgreSQL server with pgvector installed. `postgres_store.py` provides an optional tenant-scoped vector store, HNSW index, row-level security policies, audit events and optional Fernet encryption. This is a separate backend path; it does not automatically migrate the default SQLite database.
-
-### Redis background ingestion
-
-Install:
-
-```bash
-python -m pip install -r requirements-worker.txt
-```
-
-Configure `REDIS_URL` and `DATABASE_URL`, then run an RQ worker:
-
-```bash
-rq worker reports
-```
-
-The worker supports PDF/TXT ingestion and bounded batch embeddings. These advanced modules are included for architecture exploration; the standard UI workflow uses local SQLite ingestion.
-
-### Retrieval evaluation
-
-`retrieval_eval.py` calculates:
-
-- Recall@k
-- Mean Reciprocal Rank (MRR)
-- Normalized Discounted Cumulative Gain (nDCG@k)
-
-The functions accept ranked result IDs and relevance judgments. A representative, human-labelled benchmark dataset is needed before interpreting scores as actual system quality.
-
-## Configuration reference
-
-| Variable | Purpose | Default |
-|---|---|---|
-| `OPENAI_API_KEY` | Optional LLM provider key | Empty |
-| `OPENAI_BASE_URL` | Optional OpenAI-compatible endpoint | Provider default |
-| `OPENAI_MODEL` | Optional initial value for the sidebar model field | Empty (user chooses) |
-| `EMBEDDING_MODEL` | Local embedding model | `sentence-transformers/all-MiniLM-L6-v2` |
-| `RERANKER_MODEL` | Optional cross-encoder model | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| `REPORT_DB_PATH` | Local SQLite database path | `data/report_explainer.db` |
-| `DATABASE_URL` | Optional PostgreSQL connection | Not used by default |
-| `REDIS_URL` | Optional worker queue | Not used by default |
-| `FERNET_KEY` | Optional PostgreSQL text encryption key | Not used by default |
-
-## Project structure
-
-```text
-report-explainer/
-├── app.py                  # Streamlit application and UI
-├── report_utils.py         # Text validation, chunking and local retrieval
-├── document_pipeline.py    # Page-aware PDF extraction and optional OCR
-├── document_store.py       # SQLite persistence and hybrid retrieval
-├── analytics.py            # Structured report comparison and risk matching
-├── analysis_agent.py       # Bounded read-only report analysis agent
-├── retrieval_eval.py       # Recall@k, MRR and nDCG evaluation
-├── security.py             # Reusable security primitives
-├── postgres_store.py       # Optional PostgreSQL + pgvector backend
-├── ingestion_worker.py     # Optional Redis/RQ ingestion worker
-├── requirements.txt        # Core application dependencies
-├── requirements-ml.txt     # Local embeddings and reranking
-├── requirements-ocr.txt    # Optional OCR Python dependencies
-├── requirements-prod.txt   # Optional PostgreSQL dependencies
-├── requirements-worker.txt # Optional background worker dependencies
-└── tests/                  # Unit and integration-style tests
-```
-
-## Privacy and limitations
-
-- **Local by default:** uploaded documents, extracted analyses and embeddings are stored in the local SQLite database at `data/report_explainer.db`.
-- **Local models:** embeddings and reranking run locally after model downloads.
-- **External AI calls:** when an LLM provider is configured, report text or retrieved passages are sent to that provider for generation. Review its data policy before uploading confidential material.
-- **Evidence matters:** generated summaries, extracted metrics and risk labels can be wrong. Inspect the original passage and source citation before relying on them.
-- **Agent boundaries:** the report analyst has a bounded tool loop and read-only tools. This is not a guarantee against prompt injection or incorrect model output.
-- **OCR:** scanned-page recognition depends on installed binaries, language packs and image quality.
-- **Scale:** SQLite vector search is suitable for a personal or small portfolio workspace, not a large production corpus.
-- **Financial comparisons:** supported scale units are normalized, but currencies and fiscal periods are not automatically reconciled.
-- **Risk matching:** similarity scores identify candidate matches, not proof that two risks are identical or that a risk has been resolved.
-- **Advanced backend:** PostgreSQL/RLS, Redis workers and security helpers are optional reference implementations, not a fully deployed multi-user service.
-
-## Tests and CI
-
-GitHub Actions runs the core test suite on Python 3.12 for pushes and pull requests. Optional OCR, PostgreSQL and Redis services are not required by the core CI job.
+Run `python -m pytest -q` using the virtual environment. For the full browser suite, install Chrome and `python -m pip install playwright`, set `BROWSER_TESTS=1` in the terminal and repeat the command. [GitHub Actions](.github/workflows/tests.yml) runs Python checks, JavaScript syntax checks, unit tests, API tests and desktop/mobile Chrome flows. Provider tests simulate upstream responses and require no real keys.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE). You are free to use, modify, distribute and sublicense it subject to the license terms.
+[MIT](LICENSE)
