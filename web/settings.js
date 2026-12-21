@@ -32,7 +32,7 @@ export function showSettings(providers, callback) {
   ];
   modal(
     "Model settings",
-    `<form id="settings"><p>Local by default. For AI actions only, each checked service may receive your question and report excerpts, in order, until an answer passes checks. OpenRouter may route to other services.</p>
+    `<form id="settings"><p>Local by default. For AI actions only, each checked service may receive your question, recent chat history and report excerpts, in order, until an answer passes checks. OpenRouter may route to other services.</p>
     <p class="muted">Free quotas vary. Custom models or paid accounts may incur charges. Keys entered here clear on reload. Do not submit confidential reports to external services.</p>
     <div class="choices">${ordered.map(provider).join("")}</div>
     <h3>AI explanations</h3>
