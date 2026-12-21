@@ -190,3 +190,46 @@ def test_analyst_stays_in_scope_and_reviews(setup, monkeypatch):
     result = client.post("/api/read", json={**payload, "analyst": True}).json()
     assert result["generated"] and result["trace"][1]["query"] == "supplier"
     assert "draft" in calls[-1] and len(calls) == 4
+
+
+def test_history_reaches_every_analyst_stage_and_backup(setup, monkeypatch):
+    client, payload = setup
+    calls = []
+
+    def handler(req):
+        body = json.loads(json.loads(req.content)["messages"][1]["content"])
+        calls.append(body)
+        if len(calls) == 2:
+            return httpx.Response(429)
+        if "short search phrase" in req.content.decode():
+            return reply({"query": ""})
+        return reply(
+            {
+                "items": [
+                    {"text": "Revenue grew.", "source_id": body["evidence"][0]["id"]}
+                ]
+            }
+        )
+
+    transport(monkeypatch, handler)
+    key = client.post("/api/read", json=payload | {"remember": True}).json()[
+        "conversation_id"
+    ]
+    assert key
+    follow = payload | {
+        "question": "What about it?",
+        "conversation_id": key,
+        "analyst": True,
+    }
+    result = client.post("/api/read", json=follow).json()
+    assert result["generated"] and result["conversation_id"] == key
+    assert len(calls) == 5
+    assert all(
+        body["history"] == [{"question": "Revenue", "answer": "Revenue grew."}]
+        for body in calls[1:]
+    )
+    assert calls[1] == calls[2]
+    assert client.post("/api/read", json=follow | {"providers": []}).status_code == 409
+    assert client.post("/api/read", json=follow | {"ids": ["other"]}).status_code == 409
+    assert client.post("/api/forget", json={"conversation_id": key}).is_success
+    assert client.post("/api/read", json=follow).status_code == 409

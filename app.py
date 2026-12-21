@@ -25,6 +25,7 @@ from analytics import (
     match_semantic_risks_with_embeddings,
 )
 from brief import analyze, context, local_answer
+from conversations import ConversationId, Conversations, Forget
 from document_pipeline import MAX_BYTES, InputError, read_report
 from document_store import DocumentStore
 from providers import Choice, catalog, fallback
@@ -38,6 +39,8 @@ class Selection(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=20)
     providers: list[Choice] = Field(default_factory=list, max_length=6)
     question: str = Field("", max_length=1000)
+    remember: bool = False
+    conversation_id: ConversationId | None = None
     language: Literal["English", "Hindi", "Arabic", "Urdu"] = "English"
     audience: Literal[
         "General reader", "Student", "Business leader", "Technical reader", "Researcher"
@@ -57,6 +60,7 @@ class Library:
         self.temp.semantic = False
         self.samples = set()
         self.lock = threading.RLock()
+        self.chats = Conversations()
         for q in (1, 2):
             file = ROOT / "sample_reports" / f"northstar_q{q}.txt"
             did = self.temp.ingest(file.name, file.read_text(encoding="utf-8"))["id"]
@@ -224,6 +228,8 @@ def create_app(path=None):
                 library.disk.delete_document(did) or library.temp.delete_document(did)
             ):
                 raise HTTPException(404, "This report was already removed.")
+            # Invalidate pending writes as well as stored answers about this report.
+            library.chats.remove_report(did)
         return {"removed": True}
 
     @app.get("/api/reports/{did}")
@@ -263,6 +269,11 @@ def create_app(path=None):
         diff["risk_review"] = matcher(before["risks"], after["risks"])
         return diff
 
+    @app.post("/api/forget")
+    def forget(payload: Forget):
+        library.chats.forget(payload.conversation_id)
+        return {"removed": True}
+
     @app.post("/api/read")
     async def generate(options: Selection):
         if not options.question and (len(options.ids) != 1 or options.analyst):
@@ -270,16 +281,20 @@ def create_app(path=None):
                 "Enter a question to search more than one report or run the analyst."
             )
 
+        if options.conversation_id and not options.question:
+            raise InputError("Use a conversation only with a question.")
+        scope = (bool(options.providers), tuple(sorted(set(options.ids))))
+        chat = library.chats.read(options.conversation_id, scope)
+        query = chat.search(options.question)
+
         def retrieve():
             rows = library.passages(options.ids, embeddings=bool(options.question))
             if options.question:
-                hits = library.disk.rank(
-                    rows, options.question, options.limit, options.rerank
-                )
+                hits = library.disk.rank(rows, query, options.limit, options.rerank)
                 for row in rows:
                     row.pop("embedding_json", None)
                     row.pop("model", None)
-                return rows, hits, local_answer(options.question, hits, options.limit)
+                return rows, hits, local_answer(query, hits, options.limit)
             return rows, rows, analyze(rows)["findings"]
 
         rows, hits, local = await run_in_threadpool(retrieve)
@@ -287,9 +302,13 @@ def create_app(path=None):
 
         async def task(route):
             if options.analyst:
-                return await run_report_agent(route, options, rows, hits)
+                return await run_report_agent(
+                    route, options, rows, hits, history=chat.history()
+                )
             return {
-                "items": await explain(route, options, evidence),
+                "items": await explain(
+                    route, options, evidence, history=chat.history()
+                ),
                 "evidence": evidence,
             }
 
@@ -300,8 +319,26 @@ def create_app(path=None):
         source_ids = {s["id"] for s in used} | {item["source_id"] for item in local}
         if options.question:
             source_ids.update(h["id"] for h in hits)
+        items = result["items"] if result else local
+        key = chat.key
+        if (
+            (options.remember or key)
+            and options.question
+            and items
+            and (result or not options.providers)
+        ):
+            with library.lock:
+                # A reader can remove a report while the provider is still running.
+                if not set(options.ids).issubset(
+                    {d["id"] for d in library.documents()}
+                ):
+                    raise HTTPException(409, "Report removed during analysis.")
+                key = library.chats.save(
+                    chat, options.question, "\n".join(item["text"] for item in items)
+                )
         return {
-            "items": result["items"] if result else local,
+            "conversation_id": key,
+            "items": items,
             "generated": bool(result),
             "attempts": attempts,
             "trace": result.get("trace", []) if result else [],

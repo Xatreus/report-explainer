@@ -23,6 +23,7 @@ const state = {
   left: "",
   right: "",
   answer: null,
+  chat: null,
   summary: null,
   insights: null,
 };
@@ -112,6 +113,7 @@ export async function refresh(id) {
 async function openReport(id) {
   const ticket = ++version;
   state.active = id;
+  state.chat = null;
   state.answer = state.summary = state.report = state.insights = null;
   state.right = id;
   const other =
@@ -273,15 +275,23 @@ async function run(button, payload, target) {
   area.innerHTML = `<p class="loading">${providers.length ? "Checking evidence with selected providers" : "Searching local passages"}…</p>`;
   button.disabled = true;
   try {
+    const scope = JSON.stringify([!!providers.length, [...payload.ids].sort()]);
+    const memory = payload.question ? {
+      remember: true,
+      conversation_id: state.chat?.scope === scope ? state.chat.id : null,
+    } : {};
     const response = await api("read", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...reader, ...payload, providers }),
+      body: JSON.stringify({ ...reader, ...payload, providers, ...memory }),
     });
     if (ticket !== version) return;
     response.sources.forEach((s) => sources.set(s.id, s));
     const answer = { ...response, requested: providers.length > 0, ...payload };
-    if (payload.question) state.answer = answer;
+    if (payload.question) {
+      state.chat = response.conversation_id ? {scope, id: response.conversation_id} : null;
+      state.answer = answer;
+    }
     else state.summary = answer;
     area.innerHTML = result(answer);
   } catch (e) {
@@ -295,6 +305,7 @@ function ask() {
   view.innerHTML =
     heading("Ask reports", fmtName(current())) +
     `<section class="panel">
+  <div class="row spread"><small>Follow-ups use up to four recent answers for the same reports and mode.</small><button type="button" id="newChat">New chat</button></div>
   <form id="questionForm"><label for="question">What would you like to know?</label>
   <textarea id="question" maxlength="1000" rows="3" placeholder="Which risks could affect delivery?" required>${esc(a?.question)}</textarea>
   <div class="chips">${["What are the main risks?", "What changed in revenue?", "What are the next steps?"].map((q) => `<button type="button" data-question="${q}">${q}</button>`).join("")}</div>
@@ -305,8 +316,19 @@ function ask() {
   </details>
   <div class="row spread"><label><input type="checkbox" id="analyst" ${!config.length ? "disabled" : ""}> Analyst review ${!config.length ? "(requires AI)" : ""}</label>
   <button class="primary" type="submit">${config.length ? "Ask with AI" : "Find excerpts"}${icon("arrow")}</button></div>
-  <p class="muted">${config.length ? "Selected providers receive the question and matching passages. Analyst review can run additional searches and checks the draft." : "Local search uses words from your question. You can enable AI answers in Model settings."}</p>
+  <p class="muted">${config.length ? "Selected providers receive the question, recent chat history and matching passages. Analyst review can run additional searches and checks the draft." : "Local search uses words from your question. You can enable AI answers in Model settings."}</p>
   </form></section><div id="answer">${result(a)}</div>`;
+  $("#newChat").onclick = () => {
+    version++;
+    if (state.chat) api("forget", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ conversation_id: state.chat.id }),
+    }).catch((e) => notify(e.message));
+    state.chat = state.answer = null;
+    $("#question").value = "";
+    $("#answer").replaceChildren();
+    $("#question").focus();
+  };
   const form = $("#questionForm");
   form.oninput = () => {
     state.answer = null;

@@ -44,13 +44,17 @@ FORMAT = (
 )
 
 
-async def explain(route, options, evidence, draft=None):
+async def explain(route, options, evidence, draft=None, *, history=None):
     task = (
         "Answer only the question from the evidence."
         if options.question
         else "Explain the main conclusion, significant figures, risks, actions and limitations where present."
     )
-    data = {"question": options.question, "evidence": evidence}
+    data = {
+        "question": options.question,
+        "evidence": evidence,
+        "history": history or [],
+    }
     if not options.question:
         task += " Explain specialized terms in everyday language. State why each finding matters without speculation."
     task += (
@@ -72,7 +76,7 @@ async def explain(route, options, evidence, draft=None):
     return checked_claims(result, evidence)
 
 
-async def run_report_agent(route, options, rows, hits):
+async def run_report_agent(route, options, rows, hits, *, history=None):
     """A model may request a limited number of further searches within the original scope."""
     selected = {h["id"]: h for h in hits[:4]}
     trace = [{"query": options.question, "sources": list(selected)}]
@@ -82,6 +86,7 @@ async def run_report_agent(route, options, rows, hits):
             'Return {"query":"short search phrase"} to find missing evidence, or {"query":""} to finish.',
             {
                 "question": options.question,
+                "history": history or [],
                 "evidence": context(list(selected.values()), 6000),
             },
         )
@@ -97,6 +102,6 @@ async def run_report_agent(route, options, rows, hits):
         if not new:
             break
     evidence = context(list(selected.values()))
-    draft = await explain(route, options, evidence)
-    checked = await explain(route, options, evidence, draft)
+    draft = await explain(route, options, evidence, history=history)
+    checked = await explain(route, options, evidence, draft, history=history)
     return {"items": checked, "trace": trace, "evidence": evidence}

@@ -177,3 +177,17 @@ def test_duplicate_relevance_and_missing_runs():
     assert (
         evaluate_dataset({"q1": ["a"]}, {"q1": {"a": 1}, "q2": {"b": 1}})["mrr"] == 0.5
     )
+
+
+def test_removed_report_invalidates_its_chat(client):
+    text = "Atlas revenue was USD 43 million."
+    did = add(client, "atlas.txt", text).json()["id"]
+    body = {"ids": [did], "question": "Atlas revenue", "remember": True}
+    key = client.post("/api/read", json=body).json()["conversation_id"]
+    assert key
+    assert client.delete("/api/reports/" + did).is_success
+    assert add(client, "atlas.txt", text).json()["id"] == did
+    assert (
+        client.post("/api/read", json=body | {"conversation_id": key}).status_code
+        == 409
+    )

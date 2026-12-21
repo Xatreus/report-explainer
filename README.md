@@ -86,7 +86,7 @@ The presets below offer free usage subject to provider availability, account eli
 ## Privacy and limits
 
 - **Personal use on one computer.** FastAPI listens on `127.0.0.1`. Anyone with access to the running app can read its workspace and use configured credentials. Keep it off public networks. SQLite stores text without encryption at `data/report_explainer.db` by default. Override `REPORT_DB_PATH` before launch.
-- **External processing.** Each selected provider, including a backup, may receive your question, reading preferences and report excerpts. OpenRouter can route to third parties. For sensitive reports, keep local mode enabled. Optional semantic models need a first download.
+- **External processing.** Each selected provider, including a backup, may receive your question, recent chat history, reading preferences and report excerpts. OpenRouter can route to third parties. For sensitive reports, keep local mode enabled. Optional semantic models need a first download.
 - **Evidence coverage.** AI context uses up to 16 passages and 14,000 characters per evidence selection. Long reports are sampled. Source and number checks cannot establish that an interpretation is correct. Verify important claims against the original report.
 - **Comparisons.** The local rules favor English headings and labeled metrics. They skip ambiguous matches and normalize some compatible units. They do not reconcile currencies or reporting periods. An absent risk label does not prove a risk was resolved.
 - **Inputs.** Up to 100 files per batch, 12 MiB per file, 300 pages per PDF and two million normalized characters per report. Use UTF-8 text. Unlock encrypted PDFs before uploading. Tables, scans and unusual layouts can lose information.
@@ -118,3 +118,11 @@ Run `python -m pytest -q` using the virtual environment. For the full browser su
 ## License
 
 [MIT](LICENSE)
+
+## Follow-up questions
+
+**Ask reports** keeps up to four successful exchanges for the same report selection and local or AI mode. The application supplies the same recent context to each configured AI attempt, including backups. Earlier answers help interpret a question. Current sources remain authoritative. Analyst planning, drafting and review receive the same prior turns. Removing a report invalidates chats that used it. Report summaries run independently.
+
+The web interface enables follow-ups automatically. Choose **New chat** to forget the current conversation. For `POST /api/read`, add `"remember": true` to start and send the returned `conversation_id` with later questions. Omit both fields for an independent request. To forget, POST `{"conversation_id":"<id>"}` to `/api/forget`. A missing, expired, out-of-scope or concurrently modified chat returns 409. Start fresh without the ID.
+
+History is kept in server memory, capped at 4,000 characters total with up to 600 per question and 900 per answer. It expires after 30 minutes of inactivity and can be evicted earlier under load. Restarting the process clears it. Use one worker or sticky sessions when using follow-ups. Any selected AI provider may receive prior questions and answers. Only enable providers approved for this data.
